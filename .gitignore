@@ -1,0 +1,17 @@
+# Build outputs
+dist/
+*.exe
+*.tar.gz
+*.zip
+SHA256SUMS.txt
+/gfile-renew
+/gfile-renew-gui
+
+# Runtime temp directory
+gfile-renew-temp/
+gf-renew-temp/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
