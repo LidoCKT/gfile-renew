@@ -29,9 +29,9 @@ func main() {
 	err = wails.Run(&options.App{
 		Title:            "GFile-Renew",
 		Width:            700,
-		Height:           620,
+		Height:           600,
 		MinWidth:         560,
-		MinHeight:        500,
+		MinHeight:        480,
 		BackgroundColour: &options.RGBA{R: 243, G: 245, B: 248, A: 255},
 		AssetServer: &assetserver.Options{
 			Assets: distFS,

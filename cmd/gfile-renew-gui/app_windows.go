@@ -150,6 +150,42 @@ func (a *App) ClearHistory() error {
 	return gfrenew.ClearHistory()
 }
 
+// AdjustWindowHeight grows or shrinks the window height by delta logical pixels,
+// clamped between min height and the current display height minus taskbar margin.
+func (a *App) AdjustWindowHeight(delta int) {
+	if a.ctx == nil || delta == 0 {
+		return
+	}
+	w, h := runtime.WindowGetSize(a.ctx)
+	if w <= 0 || h <= 0 {
+		return
+	}
+	maxH := 920
+	if screens, err := runtime.ScreenGetAll(a.ctx); err == nil && len(screens) > 0 {
+		sh := screens[0].Size.Height
+		for _, s := range screens {
+			if s.IsCurrent && s.Size.Height > 0 {
+				sh = s.Size.Height
+				break
+			}
+		}
+		if sh > 200 {
+			maxH = sh - 80
+		}
+	}
+	minH := 480
+	targetH := h + delta
+	if targetH < minH {
+		targetH = minH
+	}
+	if targetH > maxH {
+		targetH = maxH
+	}
+	if targetH != h {
+		runtime.WindowSetSize(a.ctx, w, targetH)
+	}
+}
+
 // CancelRenew stops an active renewal job if one is running.
 func (a *App) CancelRenew() {
 	a.mu.Lock()

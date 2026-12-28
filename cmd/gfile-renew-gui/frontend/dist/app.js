@@ -17,6 +17,36 @@
 
   const $ = (id) => document.getElementById(id);
 
+  let fitTimer = null;
+  let lastFitAt = 0;
+  let fitting = false;
+
+  function scheduleFitWindow(immediate = false) {
+    if (!api() || !api().AdjustWindowHeight) return;
+    if (fitTimer) clearTimeout(fitTimer);
+    fitTimer = setTimeout(async () => {
+      fitTimer = null;
+      const shell = document.querySelector(".shell");
+      if (!shell) return;
+      const now = Date.now();
+      if (!immediate && now - lastFitAt < 100) {
+        scheduleFitWindow(true);
+        return;
+      }
+      const needed = Math.ceil(shell.getBoundingClientRect().height);
+      const delta = needed - window.innerHeight;
+      if (Math.abs(delta) <= 4 || fitting) return;
+      fitting = true;
+      lastFitAt = Date.now();
+      try {
+        await api().AdjustWindowHeight(delta);
+      } catch (_) {
+      } finally {
+        fitting = false;
+      }
+    }, immediate ? 90 : 35);
+  }
+
   function applyTheme(theme) {
     document.documentElement.setAttribute("data-theme", theme || "system");
   }
@@ -441,6 +471,14 @@
     wireEvents();
     renderLifePills();
 
+    try {
+      const shell = document.querySelector(".shell");
+      if (shell && typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => scheduleFitWindow());
+        ro.observe(shell);
+      }
+    } catch (_) {}
+
     if (!api()) return;
     try {
       const payload = await api().Init();
@@ -475,6 +513,7 @@
         $("clipBanner").classList.remove("hidden");
       }
 
+      scheduleFitWindow(true);
       refreshLifetimes();
     } catch (err) {
       showError("初始化失败: " + String(err));
