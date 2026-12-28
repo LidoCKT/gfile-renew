@@ -1,5 +1,8 @@
 # GFile-Renew
 
+> [!NOTE]
+> **推荐使用新版统一项目 [Share-Renew](https://github.com/LidoCKT/Share-Renew)**：同时支持 **GigaFile** 与 **Transfer.it**，提供 Windows / macOS 图形界面与全平台 CLI。后续新功能与维护将主要在 `Share-Renew` 中进行。
+
 **GFile-Renew** 是一个使用 Go 语言编写的 **gigafile.nu / gigafile.jp 链接续期工具**。
 
 由于 gigafile 不支持直接延长已有链接的有效期，“续期”只能通过 **下载旧文件 → 重新上传 → 生成新链接** 来完成。GFile-Renew 将整个流程自动化，提供零运行时依赖的单文件可执行程序，并在 `win-x64` 上同时提供 **CLI** 与基于 **Wails v2 + WebView2** 的现代图形界面（GUI）。
