@@ -94,3 +94,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -tags "desktop,produc
 
 - 续期会生成新链接，原链接在到期后仍会失效，请及时替换已分享的链接。
 - 运行时需要在程序所在目录（或自定义临时目录）预留足够磁盘空间用于存放临时下载文件。
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE) 开源。
