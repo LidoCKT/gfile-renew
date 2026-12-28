@@ -374,6 +374,55 @@ func TestRenewPreservesDuplicateOriginalNamesInSubdirs(t *testing.T) {
 	}
 }
 
+func TestSettingsAndHistoryPersistence(t *testing.T) {
+	dir := t.TempDir()
+
+	// Defaults when missing
+	s := LoadSettingsFromDir(dir)
+	if !s.RememberProxy || !s.AutoClipboard || !s.Verify || s.Theme != "system" || s.DefaultMultiMode != "matomete" {
+		t.Fatalf("unexpected defaults: %+v", s)
+	}
+
+	// Saving with remember_proxy=true retains proxy
+	s.Proxy = "socks5h://127.0.0.1:1080"
+	s.Theme = "dark"
+	s.TempDir = filepath.Join(dir, "tmp")
+	if err := SaveSettingsToDir(dir, s); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	loaded := LoadSettingsFromDir(dir)
+	if loaded.Proxy != "socks5h://127.0.0.1:1080" || loaded.Theme != "dark" || loaded.TempDir != s.TempDir {
+		t.Fatalf("unexpected loaded settings: %+v", loaded)
+	}
+
+	// Saving with remember_proxy=false clears stored proxy
+	loaded.RememberProxy = false
+	if err := SaveSettingsToDir(dir, loaded); err != nil {
+		t.Fatalf("save settings without proxy: %v", err)
+	}
+	if after := LoadSettingsFromDir(dir); after.Proxy != "" {
+		t.Fatalf("expected empty proxy when remember_proxy=false, got %q", after.Proxy)
+	}
+
+	// History prepend and clear
+	if err := AppendHistoryInDir(dir, HistoryEntry{ID: "1", OriginalURL: "https://1.gigafile.nu/a", Lifetime: 150}); err != nil {
+		t.Fatalf("append history 1: %v", err)
+	}
+	if err := AppendHistoryInDir(dir, HistoryEntry{ID: "2", OriginalURL: "https://2.gigafile.nu/b", Lifetime: 100}); err != nil {
+		t.Fatalf("append history 2: %v", err)
+	}
+	h := LoadHistoryFromDir(dir)
+	if len(h) != 2 || h[0].ID != "2" || h[1].ID != "1" {
+		t.Fatalf("unexpected history order: %+v", h)
+	}
+	if err := ClearHistoryInDir(dir); err != nil {
+		t.Fatalf("clear history: %v", err)
+	}
+	if h := LoadHistoryFromDir(dir); len(h) != 0 {
+		t.Fatalf("expected empty history after clear, got %+v", h)
+	}
+}
+
 type roundTripFunc func(req *http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {

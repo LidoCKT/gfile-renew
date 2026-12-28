@@ -10,26 +10,30 @@ import (
 
 // RenewedItem represents a single output link produced by Renew.
 type RenewedItem struct {
-	Name   string
-	Size   string
-	URL    string
-	DelKey string
+	Name   string `json:"name"`
+	Size   string `json:"size"`
+	URL    string `json:"url"`
+	DelKey string `json:"delkey"`
 }
+
+// FileStateFunc reports per-file lifecycle state transitions for UI updates.
+type FileStateFunc func(index int, name, state, detail string)
 
 // Options configures a complete link renewal workflow.
 type Options struct {
-	Client     *http.Client
-	Files      []FileInfo
-	PageURL    string
-	Key        string
-	Lifetime   int
-	MultiMode  string // "matomete" or "separate"
-	Server     string
-	Verify     bool
-	KeepTemp   bool
-	TempBase   string // defaults to executable directory
-	Log        func(string)
-	OnProgress ProgressFunc
+	Client      *http.Client
+	Files       []FileInfo
+	PageURL     string
+	Key         string
+	Lifetime    int
+	MultiMode   string // "matomete" or "separate"
+	Server      string
+	Verify      bool
+	KeepTemp    bool
+	TempBase    string // defaults to executable directory
+	Log         func(string)
+	OnProgress  ProgressFunc
+	OnFileState FileStateFunc
 }
 
 func defaultTempBase() string {
@@ -78,8 +82,14 @@ func Renew(ctx context.Context, opts Options) ([]RenewedItem, string, error) {
 
 	for idx, fi := range opts.Files {
 		logf(fmt.Sprintf("\n[%d/%d] %s (%s)", idx+1, len(opts.Files), fi.Name, fi.SizeStr))
+		if opts.OnFileState != nil {
+			opts.OnFileState(idx, fi.Name, "downloading", "下载中")
+		}
 		itemDir := filepath.Join(tempDir, fmt.Sprintf("%02d", idx+1))
 		if err := os.MkdirAll(itemDir, 0o755); err != nil {
+			if opts.OnFileState != nil {
+				opts.OnFileState(idx, fi.Name, "error", "创建目录失败")
+			}
 			return nil, tempDir, fmt.Errorf("创建子目录失败: %w", err)
 		}
 		tmpDest := filepath.Join(itemDir, "_downloading.tmp")
@@ -94,6 +104,9 @@ func Renew(ctx context.Context, opts Options) ([]RenewedItem, string, error) {
 			opts.OnProgress,
 		)
 		if err != nil {
+			if opts.OnFileState != nil {
+				opts.OnFileState(idx, fi.Name, "error", "下载失败")
+			}
 			return nil, tempDir, fmt.Errorf("下载 %s 失败: %w", fi.Name, err)
 		}
 		safe := SanitizeFilename(realName)
@@ -102,6 +115,9 @@ func Renew(ctx context.Context, opts Options) ([]RenewedItem, string, error) {
 		}
 		finalDest := filepath.Join(itemDir, safe)
 		if err := os.Rename(tmpDest, finalDest); err != nil {
+			if opts.OnFileState != nil {
+				opts.OnFileState(idx, realName, "error", "保存失败")
+			}
 			return nil, tempDir, fmt.Errorf("重命名临时文件失败: %w", err)
 		}
 		downloaded = append(downloaded, downloadedFile{
@@ -110,6 +126,9 @@ func Renew(ctx context.Context, opts Options) ([]RenewedItem, string, error) {
 			sizeStr:   fi.SizeStr,
 			localSize: localSize,
 		})
+		if opts.OnFileState != nil {
+			opts.OnFileState(idx, realName, "downloaded", "已下载")
+		}
 		logf(fmt.Sprintf("  -> 真实文件名: %s (%s)", realName, BytesToSizeStr(localSize)))
 	}
 
@@ -117,6 +136,9 @@ func Renew(ctx context.Context, opts Options) ([]RenewedItem, string, error) {
 	uploaded := make([]RenewedItem, 0, len(downloaded))
 	for idx, df := range downloaded {
 		logf(fmt.Sprintf("\n[%d/%d] 上传 %s", idx+1, len(downloaded), df.realName))
+		if opts.OnFileState != nil {
+			opts.OnFileState(idx, df.realName, "uploading", "上传中")
+		}
 		u := &Uploader{
 			FilePath:   df.path,
 			UploadName: df.realName,
@@ -130,12 +152,26 @@ func Renew(ctx context.Context, opts Options) ([]RenewedItem, string, error) {
 		}
 		res, err := u.Upload(ctx)
 		if err != nil {
+			if opts.OnFileState != nil {
+				opts.OnFileState(idx, df.realName, "error", "上传失败")
+			}
 			return nil, tempDir, fmt.Errorf("上传 %s 失败: %w", df.realName, err)
 		}
 		if opts.Verify {
+			if opts.OnFileState != nil {
+				opts.OnFileState(idx, df.realName, "verifying", "校验中")
+			}
 			if err := VerifyUploadedFile(ctx, opts.Client, res.URL, df.localSize, logf); err != nil {
+				if opts.OnFileState != nil {
+					opts.OnFileState(idx, df.realName, "error", "校验失败")
+				}
 				return nil, tempDir, fmt.Errorf("%s 校验未通过（临时文件已保留）: %w", df.realName, err)
 			}
+			if opts.OnFileState != nil {
+				opts.OnFileState(idx, df.realName, "done", "✓ 已校验")
+			}
+		} else if opts.OnFileState != nil {
+			opts.OnFileState(idx, df.realName, "done", "✓ 已上传")
 		}
 		sizeLabel := df.sizeStr
 		if sizeLabel == "" {

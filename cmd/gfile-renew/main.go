@@ -52,6 +52,7 @@ func run(rawArgs []string) int {
 		noVerify   bool
 		noProgress bool
 		keepTemp   bool
+		tempDir    string
 		multiMode  string
 		showVer    bool
 	)
@@ -75,6 +76,7 @@ func run(rawArgs []string) int {
 	fs.BoolVar(&noVerify, "no-verify", false, "跳过上传后的 Content-Length 大小校验")
 	fs.BoolVar(&noProgress, "no-progress", false, "隐藏进度条")
 	fs.BoolVar(&keepTemp, "keep-temp", false, "完成后保留临时下载文件（默认成功后清理）")
+	fs.StringVar(&tempDir, "temp-dir", "", "自定义临时下载目录（默认在程序所在目录创建 gfile-renew-temp）")
 	fs.StringVar(&multiMode, "multi", "", "多文件输出方式: matomete=打包成单链接, separate=各自独立链接（未指定则交互询问）")
 	fs.BoolVar(&showVer, "version", false, "显示版本号并退出")
 
@@ -90,6 +92,7 @@ func run(rawArgs []string) int {
 		fmt.Fprintf(out, "  --proxy string         代理地址，支持 socks5h/socks5/socks4a/socks4/http/https（省略协议头默认 socks5h://）\n")
 		fmt.Fprintf(out, "  --timeout int          连接/响应头超时秒数（默认 %d）\n", gfrenew.DefaultTimeout)
 		fmt.Fprintf(out, "  --multi string         多文件输出方式: matomete=打包成单链接, separate=各自独立链接（未指定则交互询问）\n")
+		fmt.Fprintf(out, "  --temp-dir string      自定义临时下载目录（默认在程序所在目录创建 gfile-renew-temp）\n")
 		fmt.Fprintf(out, "  --no-verify            跳过上传后的 Content-Length 大小校验\n")
 		fmt.Fprintf(out, "  --no-progress          隐藏进度条\n")
 		fmt.Fprintf(out, "  --keep-temp            完成后保留临时下载文件（默认成功后清理）\n")
@@ -108,6 +111,7 @@ func run(rawArgs []string) int {
 		"--lifetime": true,
 		"--proxy":    true,
 		"--timeout":  true,
+		"--temp-dir": true,
 		"--multi":    true,
 	})
 
@@ -233,6 +237,7 @@ func run(rawArgs []string) int {
 		Server:    cfg.Server,
 		Verify:    verify,
 		KeepTemp:  keepTemp,
+		TempBase:  strings.TrimSpace(tempDir),
 		Log: func(msg string) {
 			prog.Finish()
 			fmt.Println(msg)

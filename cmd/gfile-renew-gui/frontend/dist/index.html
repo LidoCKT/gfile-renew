@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="system">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GFile-Renew</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <div class="window-card">
+      <!-- Header -->
+      <header class="header">
+        <div class="brand">
+          <div class="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <div class="title-row">
+              <h1>GFile-Renew</h1>
+              <span id="versionBadge" class="version-pill">v1.0.0</span>
+            </div>
+            <p class="subtitle">GigaFile 链接自动续期工具</p>
+          </div>
+        </div>
+
+        <button id="refreshBadge" class="status-pill" title="点击刷新官网当前支持的有效期">
+          <span id="lifeDot" class="dot"></span>
+          <span id="lifePillLabel">获取中...</span>
+        </button>
+      </header>
+
+      <!-- Tabs -->
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="renew" role="tab">续期任务</button>
+        <button class="tab-btn" data-tab="history" role="tab">
+          历史记录 <span id="historyCount" class="count-pill">0</span>
+        </button>
+        <button class="tab-btn" data-tab="settings" role="tab">默认设置</button>
+      </nav>
+
+      <!-- TAB 1: Renew -->
+      <main id="tab-renew" class="tab-panel">
+        <!-- Clipboard Banner -->
+        <div id="clipBanner" class="clip-banner hidden">
+          <div class="clip-info">
+            <span class="clip-dot">●</span>
+            <span class="clip-label">检测到剪贴板链接：</span>
+            <span id="clipUrlText" class="clip-url mono"></span>
+          </div>
+          <div class="clip-actions">
+            <button id="fillClipBtn" class="btn-xs primary">填入</button>
+            <button id="dismissClipBtn" class="btn-xs ghost">忽略</button>
+          </div>
+        </div>
+
+        <!-- URL Input -->
+        <section class="field">
+          <label for="urlInput" class="label">原下载链接</label>
+          <div class="input-row">
+            <input id="urlInput" type="text" class="input mono"
+              placeholder="粘贴 gigafile.nu 或 gigafile.jp 下载链接..." autocomplete="off" spellcheck="false" />
+            <button id="pasteBtn" class="btn secondary">粘贴</button>
+          </div>
+        </section>
+
+        <!-- Retention Pills -->
+        <section class="field">
+          <div class="label-row">
+            <span class="label">新链接保存期限</span>
+            <span class="hint">默认选中官网当前最大值</span>
+          </div>
+          <div id="lifePills" class="life-grid"></div>
+        </section>
+
+        <!-- Password & Multi Mode -->
+        <section class="grid-2">
+          <div class="field">
+            <label for="keyInput" class="label">下载密码（可选）</label>
+            <input id="keyInput" type="text" class="input" placeholder="未设置密码请留空" autocomplete="off" />
+          </div>
+          <div class="field">
+            <span class="label">多文件输出方式</span>
+            <div class="segmented" role="group" aria-label="多文件输出方式">
+              <button type="button" class="seg-btn active" data-multi="matomete">打包单链接</button>
+              <button type="button" class="seg-btn" data-multi="separate">各自独立</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Proxy & Options Card -->
+        <section class="subcard">
+          <div class="proxy-grid">
+            <div class="field compact">
+              <label for="proxyInput" class="label-sm">代理地址（可选，支持 socks5h / socks5 / socks4 / http / https）</label>
+              <input id="proxyInput" type="text" class="input sm mono"
+                placeholder="socks5h://127.0.0.1:1080（省略协议头默认 socks5h://）" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="field compact">
+              <label for="timeoutInput" class="label-sm">超时（秒）</label>
+              <input id="timeoutInput" type="number" min="5" max="600" value="30" class="input sm tabular" />
+            </div>
+          </div>
+          <div class="checks-row">
+            <label class="check">
+              <input id="verifyChk" type="checkbox" checked />
+              <span>上传后校验文件大小（仅读响应头）</span>
+            </label>
+            <label class="check">
+              <input id="keepTempChk" type="checkbox" />
+              <span>完成后保留临时文件</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Actions -->
+        <section class="actions">
+          <button id="startBtn" class="btn primary lg">开始续期</button>
+          <button id="cancelBtn" class="btn danger hidden">取消任务</button>
+          <span class="hint hide-sm">保留原文件名 · 遵循 gfile 3.3.2 Cookie 规则</span>
+        </section>
+
+        <!-- Progress Panel -->
+        <section id="progressPanel" class="subcard hidden">
+          <div class="prog-header">
+            <div class="prog-title">
+              <span id="progDot" class="dot primary"></span>
+              <span id="progLabel" class="prog-label">准备中...</span>
+            </div>
+            <span id="progMeta" class="prog-meta mono tabular">0%</span>
+          </div>
+          <div class="prog-track">
+            <div id="progBar" class="prog-fill"></div>
+          </div>
+          <div id="fileList" class="file-grid"></div>
+        </section>
+
+        <!-- Error Panel -->
+        <section id="errorPanel" class="error-card hidden">
+          <span id="errorText"></span>
+        </section>
+
+        <!-- Result Panel -->
+        <section id="resultPanel" class="result-card hidden">
+          <div class="result-header">
+            <div class="result-title">
+              <span>✓ 续期完成</span>
+              <span id="resultMeta" class="result-meta"></span>
+            </div>
+            <button id="copyAllBtn" class="btn-xs primary">复制新链接</button>
+          </div>
+          <div id="resultItems" class="result-items"></div>
+        </section>
+
+        <!-- Collapsible Log Drawer -->
+        <section class="log-section">
+          <button id="logToggle" type="button" class="log-toggle">
+            <span id="logArrow">▸</span>
+            <span>查看详细日志</span>
+          </button>
+          <pre id="logBox" class="log-box hidden mono"></pre>
+        </section>
+      </main>
+
+      <!-- TAB 2: History -->
+      <main id="tab-history" class="tab-panel hidden">
+        <div class="history-toolbar">
+          <input id="historySearch" type="text" class="input sm" placeholder="搜索文件名或链接..." />
+          <button id="clearHistoryBtn" class="btn secondary sm">清空记录</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </main>
+
+      <!-- TAB 3: Settings -->
+      <main id="tab-settings" class="tab-panel hidden">
+        <div class="subcard settings-card">
+          <div class="section-title">偏好与外观</div>
+          <label class="setting-row">
+            <span>记住上次使用的代理地址</span>
+            <input id="setRememberProxy" type="checkbox" checked />
+          </label>
+          <label class="setting-row">
+            <span>启动时自动检测剪贴板中的 gigafile 链接</span>
+            <input id="setAutoClip" type="checkbox" checked />
+          </label>
+          <div class="setting-row">
+            <span>外观主题</span>
+            <select id="setTheme" class="select">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="subcard settings-card">
+          <div class="section-title">临时下载目录</div>
+          <p class="hint">续期时会先把文件下载至此目录（按子目录隔离），完成后默认自动清理。</p>
+          <div class="input-row">
+            <input id="setTempDir" type="text" class="input sm mono" readonly placeholder="默认（程序所在目录 / gfile-renew-temp）" />
+            <button id="pickTempBtn" class="btn secondary sm">浏览...</button>
+            <button id="resetTempBtn" class="btn secondary sm">重置</button>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button id="saveSettingsBtn" class="btn primary">保存设置</button>
+          <span id="settingsSavedTip" class="hint success hidden">已保存 ✓</span>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
