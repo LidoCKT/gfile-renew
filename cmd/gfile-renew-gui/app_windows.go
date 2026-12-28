@@ -152,38 +152,56 @@ func (a *App) ClearHistory() error {
 
 // AdjustWindowHeight grows or shrinks the window height by delta logical pixels,
 // clamped between min height and the current display height minus taskbar margin.
-func (a *App) AdjustWindowHeight(delta int) {
-	if a.ctx == nil || delta == 0 {
-		return
+// It returns true when the height hit the monitor cap so the UI can enable scrolling.
+func (a *App) AdjustWindowHeight(delta int) bool {
+	if a.ctx == nil {
+		return false
 	}
 	w, h := runtime.WindowGetSize(a.ctx)
 	if w <= 0 || h <= 0 {
-		return
+		return false
 	}
-	maxH := 920
+	maxH := 980
+	screenH := 0
 	if screens, err := runtime.ScreenGetAll(a.ctx); err == nil && len(screens) > 0 {
-		sh := screens[0].Size.Height
+		screenH = screens[0].Size.Height
 		for _, s := range screens {
 			if s.IsCurrent && s.Size.Height > 0 {
-				sh = s.Size.Height
+				screenH = s.Size.Height
 				break
 			}
 		}
-		if sh > 200 {
-			maxH = sh - 80
+		if screenH > 200 {
+			maxH = screenH - 44
 		}
 	}
-	minH := 480
+	minH := 460
 	targetH := h + delta
+	clamped := false
 	if targetH < minH {
 		targetH = minH
 	}
-	if targetH > maxH {
+	if targetH >= maxH {
+		clamped = targetH > maxH
 		targetH = maxH
 	}
 	if targetH != h {
 		runtime.WindowSetSize(a.ctx, w, targetH)
+		if screenH > 200 && targetH > h {
+			x, y := runtime.WindowGetPosition(a.ctx)
+			maxBottom := screenH - 44
+			if y+targetH > maxBottom {
+				newY := maxBottom - targetH
+				if newY < 0 {
+					newY = 0
+				}
+				if newY != y {
+					runtime.WindowSetPosition(a.ctx, x, newY)
+				}
+			}
+		}
 	}
+	return clamped
 }
 
 // CancelRenew stops an active renewal job if one is running.

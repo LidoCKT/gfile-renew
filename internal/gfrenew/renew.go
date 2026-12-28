@@ -80,17 +80,62 @@ func Renew(ctx context.Context, opts Options) ([]RenewedItem, string, error) {
 	logf(fmt.Sprintf("\n=== 第 1 步: 下载 %d 个文件到临时目录 ===", len(opts.Files)))
 	logf(fmt.Sprintf("临时目录: %s", tempDir))
 
+	// If a previous session.json exists for a different page URL, clear stale temp files to avoid mix-ups.
+	sessionFile := filepath.Join(tempDir, "session.json")
+	if prevBytes, err := os.ReadFile(sessionFile); err == nil {
+		prevPage := string(prevBytes)
+		if prevPage != "" && prevPage != opts.PageURL {
+			_ = os.RemoveAll(tempDir)
+			_ = os.MkdirAll(tempDir, 0o755)
+		}
+	}
+	_ = os.WriteFile(sessionFile, []byte(opts.PageURL), 0o600)
+
 	for idx, fi := range opts.Files {
 		logf(fmt.Sprintf("\n[%d/%d] %s (%s)", idx+1, len(opts.Files), fi.Name, fi.SizeStr))
-		if opts.OnFileState != nil {
-			opts.OnFileState(idx, fi.Name, "downloading", "下载中")
-		}
 		itemDir := filepath.Join(tempDir, fmt.Sprintf("%02d", idx+1))
 		if err := os.MkdirAll(itemDir, 0o755); err != nil {
 			if opts.OnFileState != nil {
 				opts.OnFileState(idx, fi.Name, "error", "创建目录失败")
 			}
 			return nil, tempDir, fmt.Errorf("创建子目录失败: %w", err)
+		}
+
+		// Reuse already-downloaded temp file if filename and exact byte size match remote Content-Length.
+		hasExisting := false
+		if entries, err := os.ReadDir(itemDir); err == nil {
+			for _, e := range entries {
+				if !e.IsDir() && e.Name() != "_downloading.tmp" {
+					hasExisting = true
+					break
+				}
+			}
+		}
+		if hasExisting {
+			if probeName, probeSize, probeErr := ProbeRemoteFile(ctx, opts.Client, opts.PageURL, fi.FileID, opts.Key, fi.Name); probeErr == nil && probeSize > 0 {
+				safe := SanitizeFilename(probeName)
+				if safe == "" {
+					safe = fmt.Sprintf("file_%02d", idx+1)
+				}
+				candidate := filepath.Join(itemDir, safe)
+				if stat, statErr := os.Stat(candidate); statErr == nil && !stat.IsDir() && stat.Size() == probeSize {
+					downloaded = append(downloaded, downloadedFile{
+						path:      candidate,
+						realName:  probeName,
+						sizeStr:   fi.SizeStr,
+						localSize: stat.Size(),
+					})
+					if opts.OnFileState != nil {
+						opts.OnFileState(idx, probeName, "downloaded", "复用缓存")
+					}
+					logf(fmt.Sprintf("  -> 发现完整本地临时文件，跳过下载直接上传: %s (%s)", probeName, BytesToSizeStr(stat.Size())))
+					continue
+				}
+			}
+		}
+
+		if opts.OnFileState != nil {
+			opts.OnFileState(idx, fi.Name, "downloading", "下载中")
 		}
 		tmpDest := filepath.Join(itemDir, "_downloading.tmp")
 		realName, localSize, err := DownloadOneFile(

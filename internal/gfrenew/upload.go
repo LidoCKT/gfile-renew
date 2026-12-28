@@ -147,46 +147,55 @@ func (g *gatedReader) Read(p []byte) (int, error) {
 	if g.uploader.isFailed() {
 		return 0, errors.New("upload aborted")
 	}
-	if g.offset < len(g.data) {
-		tick := 128 * 1024
-		if len(p) < tick {
-			tick = len(p)
-		}
-		end := g.offset + tick
-		if end > len(g.data) {
+	remaining := len(g.data) - g.offset
+	if remaining <= 0 {
+		return 0, io.EOF
+	}
+	tick := 128 * 1024
+	if len(p) < tick {
+		tick = len(p)
+	}
+	end := g.offset + tick
+	if end >= len(g.data) {
+		// Hold back the final byte until it is this chunk's turn to finalize.
+		// Because net/http wraps req.Body with io.LimitReader(ContentLength),
+		// waiting after the last byte is never reached and chunks would race on the server.
+		if remaining > 1 {
+			end = len(g.data) - 1
+		} else {
+			g.uploader.mu.Lock()
+			for g.chunkNo != g.uploader.currentChunk && !g.uploader.failed {
+				if g.ctx.Err() != nil {
+					g.uploader.mu.Unlock()
+					return 0, g.ctx.Err()
+				}
+				g.uploader.cond.Wait()
+			}
+			failed := g.uploader.failed
+			ctxErr := g.ctx.Err()
+			g.uploader.mu.Unlock()
+			if failed {
+				return 0, errors.New("upload aborted")
+			}
+			if ctxErr != nil {
+				return 0, ctxErr
+			}
 			end = len(g.data)
 		}
-		n := copy(p, g.data[g.offset:end])
-		g.offset += n
-		g.counted += int64(n)
-		cur := g.uploader.totalSent.Add(int64(n))
-		if g.uploader.OnProgress != nil {
-			label := g.uploader.UploadName
-			total := g.uploader.totalSize
-			if cur > total {
-				cur = total
-			}
-			g.uploader.OnProgress("upload", label, cur, total)
+	}
+	n := copy(p, g.data[g.offset:end])
+	g.offset += n
+	g.counted += int64(n)
+	cur := g.uploader.totalSent.Add(int64(n))
+	if g.uploader.OnProgress != nil {
+		label := g.uploader.UploadName
+		total := g.uploader.totalSize
+		if cur > total {
+			cur = total
 		}
-		return n, nil
+		g.uploader.OnProgress("upload", label, cur, total)
 	}
-
-	// All bytes sent; wait until it is this chunk's turn to finalize so the server merges in order.
-	g.uploader.mu.Lock()
-	defer g.uploader.mu.Unlock()
-	for g.chunkNo != g.uploader.currentChunk && !g.uploader.failed {
-		if g.ctx.Err() != nil {
-			return 0, g.ctx.Err()
-		}
-		g.uploader.cond.Wait()
-	}
-	if g.uploader.failed {
-		return 0, errors.New("upload aborted")
-	}
-	if g.ctx.Err() != nil {
-		return 0, g.ctx.Err()
-	}
-	return 0, io.EOF
+	return n, nil
 }
 
 func (u *Uploader) uploadChunk(ctx context.Context, chunkNo, totalChunks int) error {

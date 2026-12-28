@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -421,6 +422,179 @@ func TestSettingsAndHistoryPersistence(t *testing.T) {
 	if h := LoadHistoryFromDir(dir); len(h) != 0 {
 		t.Fatalf("expected empty history after clear, got %+v", h)
 	}
+}
+
+func TestUploaderStrictChunkOrderWithContentLength(t *testing.T) {
+	dir := t.TempDir()
+	chunkSize := int64(32 * 1024)
+	totalChunks := 8
+	payload := make([]byte, 0, int(chunkSize)*totalChunks)
+	for i := 0; i < totalChunks; i++ {
+		payload = append(payload, bytes.Repeat([]byte{byte('A' + i)}, int(chunkSize))...)
+	}
+	filePath := filepath.Join(dir, "ordered.bin")
+	if err := os.WriteFile(filePath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var completedOrder []int
+	var assembled []byte
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/upload_chunk.php" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.ContentLength <= 0 {
+			t.Errorf("expected explicit Content-Length, got %d", r.ContentLength)
+		}
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		chunkNo := -1
+		var chunkData []byte
+		for {
+			p, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			data, _ := io.ReadAll(p)
+			if p.FormName() == "chunk" {
+				for _, b := range data {
+					if b >= '0' && b <= '9' {
+						chunkNo = int(b - '0')
+					}
+				}
+			} else if p.FormName() == "file" {
+				chunkData = data
+			}
+		}
+		// Introduce slight delay on early chunks to prove later chunks wait instead of overtaking.
+		if chunkNo <= 2 {
+			time.Sleep(25 * time.Millisecond)
+		}
+		mu.Lock()
+		completedOrder = append(completedOrder, chunkNo)
+		assembled = append(assembled, chunkData...)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		res := UploadResult{Status: 0}
+		if chunkNo == totalChunks-1 {
+			res.URL = "https://50.gigafile.nu/final"
+			res.DelKey = "1234"
+		}
+		_ = json.NewEncoder(w).Encode(res)
+	}))
+	defer srv.Close()
+
+	srvHost := strings.TrimPrefix(srv.URL, "https://")
+	u := &Uploader{
+		FilePath:   filePath,
+		UploadName: "ordered.bin",
+		Client:     srv.Client(),
+		Lifetime:   150,
+		Server:     srvHost,
+		ChunkSize:  chunkSize,
+		Workers:    4,
+	}
+	res, err := u.Upload(context.Background())
+	if err != nil {
+		t.Fatalf("upload failed: %v", err)
+	}
+	if res.URL != "https://50.gigafile.nu/final" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	wantOrder := []int{0, 1, 2, 3, 4, 5, 6, 7}
+	if !reflect.DeepEqual(completedOrder, wantOrder) {
+		t.Fatalf("chunks arrived out of order: got %v, want %v", completedOrder, wantOrder)
+	}
+	if !bytes.Equal(assembled, payload) {
+		t.Fatalf("assembled bytes mismatch: got %d, want %d", len(assembled), len(payload))
+	}
+}
+
+func TestRenewReusesMatchingTempFile(t *testing.T) {
+	tempBase := t.TempDir()
+	itemDir := filepath.Join(tempBase, TempDirName, "01")
+	if err := os.MkdirAll(itemDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cachedPayload := []byte("cached-content")
+	if err := os.WriteFile(filepath.Join(itemDir, "cached.bin"), cachedPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var dlGets int32
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/download.php":
+				if req.URL.Query().Get("file") == "old1" {
+					atomic.AddInt32(&dlGets, 1)
+				}
+				h := make(http.Header)
+				h.Set("Content-Disposition", `attachment; filename="cached.bin"`)
+				h.Set("Content-Length", "14")
+				return &http.Response{
+					StatusCode: 200,
+					Header:     h,
+					Body:       io.NopCloser(errorOnRead("download body must not be read when reusing cache")),
+					Request:    req,
+				}, nil
+			case "/upload_chunk.php":
+				body, _ := json.Marshal(UploadResult{URL: "https://50.gigafile.nu/new1", DelKey: "5678", Status: 0})
+				return &http.Response{
+					StatusCode: 200,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(bytes.NewReader(body)),
+					Request:    req,
+				}, nil
+			case "/new1":
+				return &http.Response{
+					StatusCode: 200,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader(`<span id="dl">cached.bin</span><span class="dl_size">14 B</span>`)),
+					Request:    req,
+				}, nil
+			default:
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+			}
+		}),
+	}
+
+	results, _, err := Renew(context.Background(), Options{
+		Client:    client,
+		Files:     []FileInfo{{Name: "cached.bin", SizeStr: "14 B", FileID: "old1"}},
+		PageURL:   "https://28.gigafile.nu/page",
+		Lifetime:  150,
+		MultiMode: "separate",
+		Server:    "50.gigafile.nu",
+		Verify:    true,
+		TempBase:  tempBase,
+	})
+	if err != nil {
+		t.Fatalf("renew with cache failed: %v", err)
+	}
+	if len(results) != 1 || results[0].URL != "https://50.gigafile.nu/new1" {
+		t.Fatalf("unexpected results: %+v", results)
+	}
+	if atomic.LoadInt32(&dlGets) != 1 {
+		t.Fatalf("expected exactly 1 probe request, got %d", dlGets)
+	}
+}
+
+type errorOnRead string
+
+func (e errorOnRead) Read([]byte) (int, error) {
+	return 0, io.ErrUnexpectedEOF
 }
 
 type roundTripFunc func(req *http.Request) (*http.Response, error)

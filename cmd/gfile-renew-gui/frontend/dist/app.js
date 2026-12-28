@@ -17,34 +17,53 @@
 
   const $ = (id) => document.getElementById(id);
 
+  let fitPending = false;
   let fitTimer = null;
-  let lastFitAt = 0;
   let fitting = false;
+
+  async function runFitWindow() {
+    if (!api() || !api().AdjustWindowHeight) return;
+    if (fitting) {
+      fitPending = true;
+      return;
+    }
+    const shell = document.querySelector(".shell");
+    if (!shell) return;
+    const needed = Math.ceil(shell.getBoundingClientRect().height) + 2;
+    const delta = needed - window.innerHeight;
+    if (Math.abs(delta) <= 2) {
+      return;
+    }
+    fitting = true;
+    try {
+      const clamped = await api().AdjustWindowHeight(delta);
+      document.documentElement.style.overflowY = clamped ? "auto" : "hidden";
+      document.body.style.overflowY = clamped ? "auto" : "hidden";
+    } catch (_) {
+    } finally {
+      fitting = false;
+      if (fitPending) {
+        fitPending = false;
+        requestAnimationFrame(runFitWindow);
+      }
+    }
+  }
 
   function scheduleFitWindow(immediate = false) {
     if (!api() || !api().AdjustWindowHeight) return;
-    if (fitTimer) clearTimeout(fitTimer);
-    fitTimer = setTimeout(async () => {
+    if (immediate) {
+      if (fitTimer) {
+        clearTimeout(fitTimer);
+        fitTimer = null;
+      }
+      requestAnimationFrame(runFitWindow);
+      return;
+    }
+    if (fitTimer) return; // trailing throttle: never starve resize during rapid updates
+    fitTimer = setTimeout(() => {
       fitTimer = null;
-      const shell = document.querySelector(".shell");
-      if (!shell) return;
-      const now = Date.now();
-      if (!immediate && now - lastFitAt < 100) {
-        scheduleFitWindow(true);
-        return;
-      }
-      const needed = Math.ceil(shell.getBoundingClientRect().height);
-      const delta = needed - window.innerHeight;
-      if (Math.abs(delta) <= 4 || fitting) return;
-      fitting = true;
-      lastFitAt = Date.now();
-      try {
-        await api().AdjustWindowHeight(delta);
-      } catch (_) {
-      } finally {
-        fitting = false;
-      }
-    }, immediate ? 90 : 35);
+      runFitWindow();
+    }, 30);
   }
 
   function applyTheme(theme) {
@@ -241,6 +260,7 @@
         ["renew", "history", "settings"].forEach((t) => {
           $(`tab-${t}`).classList.toggle("hidden", t !== target);
         });
+        scheduleFitWindow(true);
       };
     });
   }
@@ -255,8 +275,12 @@
     $("fillClipBtn").onclick = () => {
       if (detectedClipURL) $("urlInput").value = detectedClipURL;
       $("clipBanner").classList.add("hidden");
+      scheduleFitWindow(true);
     };
-    $("dismissClipBtn").onclick = () => $("clipBanner").classList.add("hidden");
+    $("dismissClipBtn").onclick = () => {
+      $("clipBanner").classList.add("hidden");
+      scheduleFitWindow(true);
+    };
 
     $("pasteBtn").onclick = async () => {
       if (!api()) return;
@@ -264,14 +288,17 @@
       if (url) {
         $("urlInput").value = url;
         $("clipBanner").classList.add("hidden");
+        scheduleFitWindow(true);
       } else {
         showError("剪贴板中未检测到有效的 gigafile 链接");
+        scheduleFitWindow(true);
       }
     };
 
     $("logToggle").onclick = () => {
       const hidden = $("logBox").classList.toggle("hidden");
       $("logArrow").textContent = hidden ? "▸" : "▾";
+      scheduleFitWindow(true);
     };
 
     $("copyAllBtn").onclick = () => {
@@ -291,6 +318,7 @@
       $("progDot").className = "dot primary";
       $("progLabel").textContent = "正在启动...";
       $("progMeta").textContent = "0%";
+      scheduleFitWindow(true);
 
       const req = {
         url: ($("urlInput").value || "").trim(),

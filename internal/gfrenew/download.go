@@ -45,6 +45,37 @@ func ParseContentDispositionFilename(cdHeader string) string {
 // ProgressFunc reports byte progress for download or upload operations.
 type ProgressFunc func(phase, label string, current, total int64)
 
+// ProbeRemoteFile reads only download.php response headers to obtain the real filename and byte size.
+func ProbeRemoteFile(ctx context.Context, client *http.Client, pageURL, fileID, key, fallbackName string) (string, int64, error) {
+	dlURL, err := BuildDownloadURL(pageURL, fileID, key)
+	if err != nil {
+		return "", -1, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
+	if err != nil {
+		return "", -1, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", -1, err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", -1, fmt.Errorf("探测返回 HTTP %d", resp.StatusCode)
+	}
+	realName := ParseContentDispositionFilename(resp.Header.Get("Content-Disposition"))
+	if realName == "" {
+		realName = fallbackName
+	}
+	var expectedSize int64 = -1
+	if cl := resp.Header.Get("Content-Length"); cl != "" {
+		if parsed, parseErr := strconv.ParseInt(cl, 10, 64); parseErr == nil && parsed >= 0 {
+			expectedSize = parsed
+		}
+	}
+	return realName, expectedSize, nil
+}
+
 // DownloadOneFile streams one file from download.php (derived from final pageURL) into destPath.
 // It returns the real filename extracted from Content-Disposition (or fallback name).
 func DownloadOneFile(
